@@ -2,8 +2,12 @@ plugin/bin/
 bin/*/
 dist/*/
 .changes-tracker/
+spec-checks.k.*
 *.pyc
 *.log
 *~
 __pycache__
 
+shim/build/
+
+executable_graph.k.json

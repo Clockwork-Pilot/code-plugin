@@ -1,0 +1,47 @@
+name: Build base image
+
+# Publishes docker/Dockerfile.build-base to GHCR whenever it changes. This is the
+# toolchain layer docker/Dockerfile.build-linux builds FROM -- see that Dockerfile's
+# header comment for why the base moved out on its own (the Debian bullseye base it
+# replaced lost its mirrors when bullseye LTS ended 2026-08-31).
+#
+# Tagged with the run number, never `latest`: docker/Dockerfile.build-linux pins an
+# exact tag, so a rebuild here must not silently change what already-pinned consumers
+# resolve to.
+on:
+  push:
+    branches: [main]
+    paths:
+      - docker/Dockerfile.build-base
+      - .github/workflows/build-base-image.yml
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  # Lowercase on purpose: Docker refuses uppercase in image names, and the owner
+  # (github.repository_owner) is "Clockwork-Pilot".
+  IMAGE: ghcr.io/clockwork-pilot/code-plugin-build-base
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: docker/Dockerfile.build-base
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ github.run_number }}

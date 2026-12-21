@@ -1,0 +1,219 @@
+# Build the hookrunner artifact for every supported platform and publish both under
+# one release tag. One NATIVE runner per platform -- Nuitka compiles to machine code
+# and cannot cross-compile, so darwin-arm64 can only come from an actual Apple Silicon
+# Mac (same reasoning as cwpilot's build-cwpilot.yml). linux-x86_64 is "native" too,
+# in the sense that it calls the same Docker-based script a developer runs locally
+# (scripts/build-linux.sh) rather than duplicating that logic here, so CI and a local
+# build cannot drift.
+#
+# This workflow runs in the PUBLIC repo (Clockwork-Pilot/code-plugin): it ships in the
+# snapshot publish-public.yml pushes there, and publish-public.yml dispatches it on the
+# new tag as its last step, so one private dispatch publishes the code AND starts this
+# build. It builds the tagged commit, signs with the SIGNING_KEY secrets of the public
+# repo, and releases onto the tag it ran from using that repo's own GITHUB_TOKEN. To redo
+# a failed build, run it by hand on the tag:
+#
+#   gh workflow run build-hookrunner.yml -R Clockwork-Pilot/code-plugin --ref v1.0.0 -f version=1.0.0
+name: build-hookrunner
+
+on:
+  push:
+    tags:
+      - '*.*.*'
+  workflow_dispatch:
+
+
+
+# The build only reads; the release job asks for write on its own.
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # platform is install.sh's PLATFORM (lowercased `uname -s`
+          # verbatim, no "macos" alias); os is the GitHub Actions runner label, a
+          # separate, unrelated vocabulary GitHub controls -- the two only happen to
+          # look similar for macOS.
+          - platform: darwin-arm64
+            os: macos-15
+          - platform: linux-x86_64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      # The plugin looks for hookrunner-v<its own version>, so the released version IS the
+      # plugin's version. A mismatch would publish a binary no installed plugin looks for.
+      - name: Check the version matches both plugin manifests
+        run: |
+          for m in plugin/.claude-plugin/plugin.json plugin/.codex-plugin/plugin.json; do
+            v="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$m" | head -1)"
+            [ "${v}" = "${{ github.ref_name }}" ] || {
+              echo "github.ref_name=${{ github.ref_name }} but ${m} says ${v}"
+              exit 1
+            }
+          done
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: matrix.platform == 'darwin-arm64'
+        with:
+          python-version: "3.11"
+
+      - name: Build (darwin-arm64, native)
+        if: matrix.platform == 'darwin-arm64'
+        run: bash scripts/build-darwin.sh
+
+      # Docker ships on GitHub's ubuntu-latest runners already; the script builds its
+      # own toolchain image (docker/Dockerfile.build-base) before the hookrunner image,
+      # so this needs nothing beyond checkout.
+      - name: Build (linux-x86_64, docker)
+        if: matrix.platform == 'linux-x86_64'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_BASE_IMAGE: ghcr.io/clockwork-pilot/code-plugin-build-base:3
+        run: |
+          if docker manifest inspect "${BUILD_BASE_IMAGE}" >/dev/null 2>&1; then
+            echo "Using published base image ${BUILD_BASE_IMAGE}"
+          else
+            echo "${BUILD_BASE_IMAGE} is not published; building and publishing it"
+            echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+            docker build \
+              -f docker/Dockerfile.build-base \
+              -t "${BUILD_BASE_IMAGE}" \
+              .
+            docker push "${BUILD_BASE_IMAGE}"
+          fi
+          bash scripts/build-linux.sh
+
+      - name: Smoke-test the artifact
+        # No handler name -> usage on stderr, exit 64 (EX_USAGE) -- confirms the binary
+        # starts and dispatches without needing real hook JSON on stdin.
+        run: |
+          BIN="plugin/bin/${{ matrix.platform }}/hookrunner"
+          test -x "${BIN}" || { echo "no hookrunner executable produced"; exit 1; }
+          set +e
+          "${BIN}" >/tmp/hookrunner-usage.txt 2>&1
+          status=$?
+          set -e
+          [ "${status}" -eq 64 ] || { echo "expected usage exit 64, got ${status}"; cat /tmp/hookrunner-usage.txt; exit 1; }
+          grep -q "known handlers:" /tmp/hookrunner-usage.txt
+          echo "HOOKRUNNER_BIN=${PWD}/${BIN}" >> "$GITHUB_ENV"
+
+      # Named hookrunner-<platform>, WITHOUT the version: install.sh builds the URL from
+      # the platform and the release tag, same convention as cwpilot's own
+      # `cwpilot-<platform>` assets.
+      # Release asset URLs are flat, so the platform has to live in the filename.
+      - name: Rename to the release asset name
+        run: |
+          dest="$(dirname "${HOOKRUNNER_BIN}")/hookrunner-${{ matrix.platform }}"
+          mv "${HOOKRUNNER_BIN}" "${dest}"
+          echo "HOOKRUNNER_BIN=${dest}" >> "$GITHUB_ENV"
+
+      # Reuses cwpilot's own signing key (SIGNING_KEY/SIGNING_KEY_PASSWORD) rather
+      # than a hookrunner-specific one -- same shape as cwpilot's build-cwpilot.yml. The
+      # signature is EMBEDDED in the binary as a trailer (scripts/sign-embedded.sh), so
+      # there is no .sig asset. Signing is the LAST thing to touch the binary: the
+      # checksum below covers the signed file, and nothing may rewrite it afterwards.
+      - name: Sign the artifact
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          bash scripts/sign-embedded.sh "${HOOKRUNNER_BIN}" \
+            <(printf '%s' "${SIGNING_KEY}") "env:SIGNING_KEY_PASSWORD"
+
+      # Prove the signature round-trips against the key the plugin ships (hardcoded in
+      # plugin/src/binary_integrity.py, read from this checkout), so a wrong key or
+      # password fails here and not on someone's machine at install time. Only exit 0
+      # passes: verify_binary.py's 2 ("could not decide") fails the build.
+      - name: Verify the embedded signature
+        run: python3 plugin/dist/verify_binary.py "${HOOKRUNNER_BIN}"
+
+      # Appended bytes must not stop the binary running (macOS validates the code
+      # signature at load): repeat the usage smoke test on the SIGNED file.
+      - name: Smoke-test the signed artifact
+        run: |
+          set +e
+          "${HOOKRUNNER_BIN}" >/tmp/hookrunner-usage.txt 2>&1
+          status=$?
+          set -e
+          [ "${status}" -eq 64 ] || { echo "signed binary: expected usage exit 64, got ${status}"; cat /tmp/hookrunner-usage.txt; exit 1; }
+          grep -q "known handlers:" /tmp/hookrunner-usage.txt
+
+      # Published as a release asset for verifying by hand; sync-cwpilot-version.yml
+      # gets the pinned hash from GitHub's own asset digest instead, not this file.
+      # sha256sum is coreutils (linux); macOS ships shasum instead.
+      - name: Compute the checksum
+        run: |
+          if command -v sha256sum >/dev/null 2>&1; then
+            hash="$(sha256sum "${HOOKRUNNER_BIN}" | awk '{print $1}')"
+          else
+            hash="$(shasum -a 256 "${HOOKRUNNER_BIN}" | awk '{print $1}')"
+          fi
+          echo "${hash}  $(basename "${HOOKRUNNER_BIN}")" > "${HOOKRUNNER_BIN}.sha256"
+          cat "${HOOKRUNNER_BIN}.sha256"
+          echo "HOOKRUNNER_SHA256=${hash}" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hookrunner-${{ matrix.platform }}-${{ github.ref_name }}
+          path: |
+            ${{ env.HOOKRUNNER_BIN }}
+            ${{ env.HOOKRUNNER_BIN }}.sha256
+
+  # One job creates the release and uploads every platform, so there is no race between
+  # matrix legs to paper over. Nothing here swallows errors: a failed upload fails the run.
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: hookrunner-*-${{ github.ref_name }}
+          path: assets
+          merge-multiple: true
+
+      # Re-verify what was downloaded, not what was built: the artifact hop is part of
+      # the supply chain too.
+      - name: Verify every signature again
+        run: |
+          shopt -s nullglob
+          n=0
+          for f in assets/hookrunner-*; do
+            case "$f" in *.sha256) continue ;; esac
+            python3 plugin/dist/verify_binary.py "$f"
+            n=$((n+1))
+          done
+          [ "$n" -ge 1 ] || { echo "no binaries to release"; exit 1; }
+
+      - name: Create the release (only if it does not exist yet)
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "release ${TAG} already exists"
+          else
+            gh release create "${TAG}" --verify-tag \
+              --title "hookrunner ${{ github.ref_name }}" \
+              --notes "hookrunner ${{ github.ref_name }} binaries, signed. The signature is embedded in each binary and verified by the plugin against the key in src/binary_integrity.py."
+          fi
+
+      # No --clobber: a published, signed asset is never silently replaced. To redo a
+      # release, delete the assets deliberately.
+      - name: Upload the assets
+        run: gh release upload "${TAG}" assets/*

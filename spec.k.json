@@ -1,0 +1,31 @@
+{
+  "type": "Spec",
+  "created_at": "2026-10-31T18:12:41.205264Z",
+  "updated_at": "2026-10-31T22:29:09.218361Z",
+  "version": 1,
+  "description": "Specification description",
+  "contains_unverified_constraints": false,
+  "features": {
+    "contract_dataset_coverage": {
+      "type": "Feature",
+      "created_at": "2026-10-31T18:12:44.166083Z",
+      "updated_at": "2026-10-31T22:29:09.230223Z",
+      "id": "contract_dataset_coverage",
+      "description": "Open Contract provider suites validate configured CLI hook calls through Codex and Claude hook inputs.",
+      "goals": [
+        "Run selected Codex and Claude provider hook cases through the installed provider entrypoints.",
+        "Require each provider dataset to trigger every configured CLI call in cw-plugin-cli-hooks.json and use Open Contract predicates to match each observed event and complete argv.",
+        "Do not use plugin source coverage percentages or provider manifest entry completeness as acceptance criteria; set the WorkNode coverage threshold to zero so the constraint runs both datasets."
+      ],
+      "constraints": {
+        "contract_coverage_external_overrides": {
+          "id": "contract_coverage_external_overrides",
+          "cmd": "make -C contract coverage html_coverage \\\n  OPEN_CONTRACTS=\"${OPEN_CONTRACTS:-/open-contract/contract-runner/python/src}\" \\\n  PREDICATES=\"${PREDICATES:-/open-contract/bootstrap-contracts/predicates/python/src}\" \\\n  CONTRACT_COVERAGE_FAIL_UNDER=\"${CONTRACT_COVERAGE_FAIL_UNDER:-100}\"",
+          "description": "Run both provider datasets and their CLI call predicates while collecting coverage. Caller and WorkNode environments can override source paths and the coverage threshold; the active WorkNode uses threshold 0 so source coverage is not an acceptance gate.",
+          "failed_once": true,
+          "passed_once": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,286 @@
+{
+  "provider": "claude",
+  "cases": [
+    {
+      "id": "claude-subagent-dispatch",
+      "entry": "PreToolUse/Bash/2/0",
+      "input": {
+        "cwd": "{project_root}",
+        "session_id": "dispatch-session",
+        "tool_name": "Bash",
+        "hook_event_name": "PreToolUse",
+        "tool_input": {
+          "command": "{cwpilot_bin} play show run_contract",
+          "timeout": 1000
+        },
+        "agent_id": "agent-contract",
+        "agent_ledger": {
+          "agent_id": "agent-contract",
+          "run_id": "run_contract"
+        }
+      },
+      "expected": {
+        "exit_code": 0,
+        "calls": [
+          {
+            "event": "post_activity_call_deferred",
+            "command": [
+              "{cwpilot_bin}",
+              "hook",
+              "activity",
+              "2026-10-31T00:00:00.000000Z",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          },
+          {
+            "event": "subagent_call_on_run_id_resolved",
+            "command": [
+              "{cwpilot_bin}",
+              "play",
+              "facts",
+              "run_contract",
+              "--fact",
+              "dispatched",
+              "--fact",
+              "agent_id=agent-contract",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-08-sessionstart",
+      "entry": "SessionStart/*/0/0",
+      "input": {
+        "cwd": "{project_root}",
+        "session_id": "contract-session",
+        "source": "startup",
+        "model": "contract-model"
+      },
+      "expected": {
+        "exit_code": 0,
+        "stdout": {
+          "hookSpecificOutput": {
+            "hookEventName": "SessionStart",
+            "additionalContext": "At the start of this session, load the cwpilot:getting-started skill and follow it. Plugin setup helper: `{plugin_root}/dist/cwpilot-path.sh`. The plugin's hookrunner binary is not installed, so hooks run from Python source (slower, but fully working). Once, early in this session, offer the user to install it by running `curl -fsSL install.clockwork-pilot.com | sh -s -- {version}`; run it only if they agree, and do not ask again this session either way. call_on_session_start stub is active (no project data wired in yet -- edit cli_stubs/call_on_session_start)."
+          },
+          "systemMessage": "hookrunner: not installed, hooks run from Python source. Install with: curl -fsSL install.clockwork-pilot.com | sh -s -- {version} using python plugin. call_on_session_start stub active."
+        },
+        "calls": [
+          {
+            "event": "call_on_session_start",
+            "command": [
+              "{cwpilot_bin}",
+              "hook",
+              "session-start",
+              "--doc",
+              "{project_root}/executable_graph.k.json",
+              "--model",
+              "contract-model"
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-09-precompact",
+      "entry": "PreCompact/*/0/0",
+      "input": {
+        "cwd": "{project_root}",
+        "session_id": "contract-session",
+        "hook_event_name": "PreCompact"
+      },
+      "expected": {
+        "exit_code": 0,
+        "calls": [
+          {
+            "event": "call_on_compaction",
+            "command": [
+              "{cwpilot_bin}",
+              "hook",
+              "compaction",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-10-stop",
+      "entry": "Stop/*/0/0",
+      "input": {
+        "cwd": "{project_root}",
+        "session_id": "contract-session"
+      },
+      "expected": {
+        "exit_code": 0,
+        "stdout": {
+          "decision": "approve",
+          "systemMessage": "call_on_stop_hook stub allowed the stop (no project logic wired in yet -- edit cli_stubs/call_on_stop_hook)."
+        },
+        "calls": [
+          {
+            "event": "call_on_stop_hook",
+            "command": [
+              "{cwpilot_bin}",
+              "hook",
+              "stop",
+              "--doc",
+              "{project_root}/executable_graph.k.json",
+              "--last-file-change-at",
+              ""
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-subagent-heartbeat-policy",
+      "entry": "PreToolUse/Bash/2/0",
+      "input": {
+        "cwd": "{project_root}",
+        "session_id": "live-session",
+        "tool_name": "Bash",
+        "hook_event_name": "PreToolUse",
+        "tool_input": {
+          "command": "{cwpilot_bin} play show run_contract"
+        },
+        "agent_id": "agent-live",
+        "agent_ledger": {
+          "agent_id": "agent-live",
+          "run_id": "run_contract"
+        },
+        "session_ledger": {
+          "agent_id": "agent-live"
+        }
+      },
+      "expected": {
+        "exit_code": 0,
+        "calls": [
+          {
+            "event": "post_activity_call_deferred",
+            "command": [
+              "{cwpilot_bin}",
+              "hook",
+              "activity",
+              "2026-10-31T00:00:00.000000Z",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          },
+          {
+            "event": "subagent_sync_call_on_bash",
+            "command": [
+              "{cwpilot_bin}",
+              "play",
+              "facts",
+              "run_contract",
+              "--fact",
+              "agent_live",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-subagent-finished",
+      "entry": "SubagentStop/*/0/0",
+      "input": {
+        "cwd": "{project_root}",
+        "session_id": "finish-session",
+        "agent_id": "agent-finished",
+        "agent_ledger": {
+          "agent_id": "agent-finished",
+          "run_id": "run_contract"
+        }
+      },
+      "expected": {
+        "exit_code": 0,
+        "calls": [
+          {
+            "event": "subagent_call_on_run_finished",
+            "command": [
+              "{cwpilot_bin}",
+              "play",
+              "facts",
+              "run_contract",
+              "--fact",
+              "agent_finished",
+              "--fact",
+              "files_changed+=",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    },
+    {
+      "id": "claude-subagent-edit-heartbeat",
+      "entry": "PreToolUse/Edit/0/0",
+      "input": {
+        "hook_event_name": "PreToolUse",
+        "cwd": "{project_root}",
+        "session_id": "edit-session",
+        "agent_id": "agent-edit",
+        "tool_input": {
+          "file_path": "{project_root}/edit.txt",
+          "old_string": "before",
+          "new_string": "after"
+        },
+        "agent_ledger": {
+          "agent_id": "agent-edit",
+          "run_id": "run_contract"
+        },
+        "session_ledger": {
+          "agent_id": "agent-edit"
+        }
+      },
+      "expected": {
+        "exit_code": 0,
+        "calls": [
+          {
+            "event": "post_activity_call_deferred",
+            "command": [
+              "{cwpilot_bin}",
+              "hook",
+              "activity",
+              "2026-10-31T00:00:00.000000Z",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          },
+          {
+            "event": "subagent_sync_call_on_edit_write",
+            "command": [
+              "{cwpilot_bin}",
+              "play",
+              "facts",
+              "run_contract",
+              "--fact",
+              "agent_live",
+              "--doc",
+              "{project_root}/executable_graph.k.json"
+            ],
+            "exit_code": 0
+          }
+        ]
+      }
+    }
+  ]
+}
