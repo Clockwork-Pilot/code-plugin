@@ -18,6 +18,7 @@ name: build-hookrunner
 
 on:
   push:
+    branches: [main]
     tags:
       - '*.*.*'
   workflow_dispatch:
